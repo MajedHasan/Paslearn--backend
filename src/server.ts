@@ -1,34 +1,10 @@
+// src/server.ts
 // ------------------ For Real VPS Server ------------------
 // import mongoose from "mongoose";
 // import app from "./app";
 // import config from "./config";
 // import logger from "./utils/logger";
-
-// const port = config.port || 5001;
-
-// async function bootstrap() {
-//   try {
-//     await mongoose.connect(config.mongoUri);
-//     logger.info("Connected to MongoDB");
-//     const server = app.listen(port, () => {
-//       logger.info(`Server listening on port ${port}`);
-//     });
-
-//     process.on("SIGINT", async () => {
-//       logger.info("SIGINT received. Shutting down gracefully...");
-//       await mongoose.disconnect();
-//       server.close(() => {
-//         logger.info("Server closed");
-//         process.exit(0);
-//       });
-//     });
-//   } catch (err) {
-//     logger.error("Failed to start", err);
-//     process.exit(1);
-//   }
-// }
-
-// bootstrap();
+// ... (commented VPS block unchanged)
 
 // ------------------ For Serverless Server (Like Vercel) ------------------
 import app from "./app";
@@ -40,10 +16,14 @@ import { cronService } from "./modules/cron/cron.service";
 import "./modules/cron/jobs/courseRetentionCleanup.job";
 import "./modules/cron/jobs/promoteCommissions.job";
 import "./modules/cron/jobs/teacherPayouts.job";
+import "./modules/cron/jobs/subscriptionTrialExpiry.job";
+import "./modules/cron/jobs/subscriptionDunning.job";
+import "./modules/cron/jobs/trialEndingReminder.job";   // ⭐ NEW
+import "./modules/cron/jobs/addonExpiry.job";           // ⭐ from previous batch
+import "./modules/cron/jobs/usageReset.job";
 // When you add more jobs later, just import them here:
 // import "./modules/cron/jobs/aiBatchJob.job";
 // import "./modules/cron/jobs/emailDigest.job";
-
 
 const port = process.env.PORT || 5001;
 
@@ -51,15 +31,12 @@ const server = app.listen(port, () => {
   logger.info(`Server running on port ${port}`);
 });
 
-
 // start the scheduler
 cronService.startAll();
 
 process.on("SIGTERM", () => {
   logger.info("SIGTERM received");
-
   cronService.stopAll();
-
   server.close(() => {
     logger.info("Server closed");
     process.exit(0);

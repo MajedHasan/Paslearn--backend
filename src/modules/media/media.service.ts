@@ -1,7 +1,10 @@
+// src/modules/media/media.service.ts
 import { Types } from "mongoose";
 import MediaModel from "./media.model";
 import { IMedia, MediaVisibility } from "./media.interface";
 import { getStorageDriver } from "../../storage/storage.factory";
+import { checkCumulativeQuota } from "../usage/usageMeter.service";
+import { AppError } from "../../utils/appError";
 
 export interface UploadFileInput {
   buffer: Buffer;
@@ -9,10 +12,12 @@ export interface UploadFileInput {
   mimeType: string;
   size: number;
   userId: string;
-  folder?: string;                 // storage path prefix (e.g., "courses/abc123")
-  parentFolderId?: string | null;  // virtual folder parent
+  folder?: string;
+  parentFolderId?: string | null;
   visibility?: MediaVisibility;
   metadata?: Record<string, any>;
+  /** ⭐ Internal use — skip quota checks (e.g. transcoder creating renditions) */
+  skipQuota?: boolean;
 }
 
 export class MediaService {
@@ -27,7 +32,46 @@ export class MediaService {
       parentFolderId = null,
       visibility = "public",
       metadata = {},
+      skipQuota = false,
     } = input;
+
+    // ⭐ QUOTA ENFORCEMENT — skipped for internal calls (renditions, etc.)
+    if (!skipQuota) {
+      const incomingMB = Math.ceil(size / (1024 * 1024));
+
+      // 1) Total storage quota
+      const storageAgg = await MediaModel.aggregate([
+        { $match: { user: new Types.ObjectId(userId) } },
+        { $group: { _id: null, totalBytes: { $sum: "$size" } } },
+      ]);
+      const currentMB = Math.ceil((storageAgg[0]?.totalBytes || 0) / (1024 * 1024));
+      const storageCheck = await checkCumulativeQuota(
+        userId,
+        "max_storage_mb",
+        currentMB + incomingMB
+      );
+      if (!storageCheck.allowed) {
+        throw new AppError(
+          `Storage limit reached: ${currentMB}MB used of ${storageCheck.limit}MB. Delete old files or upgrade to add more.`,
+          403
+        );
+      }
+
+      // 2) Per-file video size
+      if (mimeType?.startsWith("video/")) {
+        const videoCheck = await checkCumulativeQuota(
+          userId,
+          "max_video_upload_mb",
+          incomingMB
+        );
+        if (!videoCheck.allowed) {
+          throw new AppError(
+            `Video too large: ${incomingMB}MB exceeds your ${videoCheck.limit}MB per-file limit.`,
+            413
+          );
+        }
+      }
+    }
 
     const driver = getStorageDriver();
     const extension = originalName.split(".").pop() || "";
@@ -126,20 +170,19 @@ export class MediaService {
 
   async getPresignedUrl(id: string, expiresIn = 3600) {
     const media = await MediaModel.findById(id);
-    if (!media || media.isFolder) throw new Error("Not a file");
+    if (!media || media.isFolder) throw new AppError("Not a file", 404);
     if (media.visibility === "public" && media.url) return media.url;
 
     const driver = getStorageDriver();
-    if (driver.name !== media.storageDriver) throw new Error("Storage driver mismatch");
+    if (driver.name !== media.storageDriver) throw new AppError("Storage driver mismatch", 500);
     return driver.getSignedUrl(media.key!, expiresIn);
   }
 
   async delete(id: string) {
     const media = await MediaModel.findById(id);
-    if (!media) throw new Error("Not found");
+    if (!media) throw new AppError("Not found", 404);
 
     if (media.isFolder) {
-      // Recursively delete children
       const children = await MediaModel.find({ parentFolderId: media._id }).lean();
       for (const child of children) {
         await this.delete(child._id.toString());

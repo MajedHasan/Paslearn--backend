@@ -8,6 +8,7 @@ export interface IUser extends Document {
   emailVerified: boolean;
   profileImageUrl?: string;
   country?: String,
+  stripeCustomerId?: string;
 }
 
 const UserSchema = new Schema<IUser>(
@@ -23,6 +24,7 @@ const UserSchema = new Schema<IUser>(
     emailVerified: { type: Boolean, default: false },
     profileImageUrl: { type: String },
     country: { type: String, uppercase: true, trim: true },
+    stripeCustomerId: { type: String, index: true, sparse: true },
   },
   { timestamps: true }
 );

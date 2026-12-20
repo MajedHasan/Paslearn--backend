@@ -12,7 +12,6 @@ import submissionRoutes from "../modules/forms/submission/submission.routes";
 import automationRoutes from "../modules/forms/automation/automation.routes";
 import bookingRoutes from "../modules/forms/booking/booking.routes";
 import planRoutes from "../modules/plan/plan.routes";
-import planFeatureRoutes from "../modules/planFeature/planFeature.routes";
 import subscriptionRoutes from "../modules/subscription/subscription.routes";
 import themeRoutes from "../modules/theme/theme.routes";
 import themeCategoryRoutes from "../modules/theme/themeCategory/themeCategory.routes";
@@ -28,6 +27,7 @@ import entitlementRoutes, { adminEntitlementRoutes } from "../modules/entitlemen
 // import webhookRoutes from "../modules/payments/webhook.routes";
 import productRoutes, { adminProductRoutes } from "../modules/product/product.routes";
 import affiliateRoutes, { adminAffiliateRoutes } from "../modules/affiliate/dashboard.routes";
+import revenueRoutes from "../modules/revenue/revenue.routes";
 
 // ── Course module ──────────────────────────────────────
 import courseRoutes from "../modules/course/course.routes";
@@ -54,6 +54,11 @@ import publicPlatformSettingsRoutes from "../modules/platform-settings/publicSet
 import teacherEarningsRoutes from "../modules/teacher/earnings/earnings.routes";
 import teacherPayoutRoutes from "../modules/teacher/earnings/payout.routes";
 
+import featureDefinitionRoutes from "../modules/feature/featureDefinition.routes";
+import addonRoutes, { adminAddonRoutes } from "../modules/addon/addon.routes";
+import featureAccessRoutes, { adminFeatureAccessRoutes } from "../modules/featureAccess/featureAccess.routes";
+import usageRoutes, { adminUsageRoutes } from "../modules/usage/usageMeter.routes";
+
 // ── AI ─────────────────────────────────────────────────
 import {
   courseAiRoutes,
@@ -76,7 +81,6 @@ const routes = [
   { path: "/automations", route: automationRoutes },
   { path: "/bookings", route: bookingRoutes },
   { path: "/plans", route: planRoutes },
-  { path: "/plan-features", route: planFeatureRoutes },
   { path: "/subscriptions", route: subscriptionRoutes },
   { path: "/themes", route: themeRoutes },
   { path: "/theme-categories", route: themeCategoryRoutes },
@@ -98,6 +102,8 @@ const routes = [
   { path: "/certificates", route: certificateRoutes },
   { path: "/reviews", route: reviewRoutes },
   { path: "/qa", route: qaRoutes },
+  // ⭐ Addons (public + teacher)
+  { path: "/addons", route: addonRoutes },
 
   // ═══════════════════════════════════════════════════
   // Student / authenticated
@@ -123,6 +129,11 @@ const routes = [
   { path: "/course-ai", route: courseAiRoutes },              // ⭐ FIXED — was missing
   { path: "/teacher/earnings", route: teacherEarningsRoutes },
   { path: "/teacher/payouts", route: teacherPayoutRoutes },
+   // ⭐ Feature access (teacher)
+  { path: "/features", route: featureAccessRoutes },
+  // ⭐ Usage metering
+  { path: "/usage", route: usageRoutes },
+  { path: "/admin/usage", route: adminUsageRoutes },
 
   // ═══════════════════════════════════════════════════
   // Admin
@@ -137,9 +148,13 @@ const routes = [
   { path: "/admin/cron", route: cronRoutes },
   { path: "/admin/course-ai", route: adminCourseAiRoutes },   // ⭐ correct admin AI
   { path: "/admin/teacher-payouts", route: adminTeacherPayoutRoutes },
-  { path: "/admin", route: adminRoutes },                       // ⭐ NEW — mounted last
   { path: "/admin/settings", route: adminSettingsRoutes },   // ⭐ NEW — mount BEFORE "/admin"
-  // ⭐ REMOVED: { path: "/admin/ai", route: courseAiRoutes } — was wrong (duplicate of teacher routes)
+  // ⭐ Feature registry (admin only)
+  { path: "/admin/features", route: featureDefinitionRoutes },
+  { path: "/admin/feature-access", route: adminFeatureAccessRoutes },
+  { path: "/admin/addons", route: adminAddonRoutes },
+  { path: "/admin/revenue", route: revenueRoutes },
+  { path: "/admin", route: adminRoutes },                       // ⭐ NEW — mounted last
 ];
 
 routes.forEach((item) => {

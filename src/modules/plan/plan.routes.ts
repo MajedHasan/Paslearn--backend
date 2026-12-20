@@ -8,6 +8,7 @@ import {
   updatePlanController,
   deletePlanController,
   togglePlanActiveController,
+  getFeaturesRegistryController,
 } from "./plan.controller";
 import { requireAuth } from "../../middlewares/auth.middleware";
 import { requireRole } from "../../middlewares/role.middleware";
@@ -60,6 +61,8 @@ router.delete(
   requireRole("admin"),
   deletePlanController
 );
+
+router.get("/features-registry", getFeaturesRegistryController);
 
 /*
 |--------------------------------------------------------------------------

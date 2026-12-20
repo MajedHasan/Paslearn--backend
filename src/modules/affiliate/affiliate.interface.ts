@@ -1,5 +1,5 @@
+// src/modules/affiliate/affiliate.interface.ts
 import { Document, Types } from "mongoose";
-import { ICommissionPolicy } from "../product/product.interface";
 
 export interface IAffiliateProfile extends Document {
   user: Types.ObjectId;
@@ -9,25 +9,40 @@ export interface IAffiliateProfile extends Document {
   payoutDetails?: Record<string, any>;
   totalEarned: number;
   totalPending: number;       // in escrow
-  totalAvailable: number;     // ⭐ NEW — withdrawable now
+  totalAvailable: number;     // withdrawable now
   totalPaid: number;
   createdAt: Date;
   updatedAt: Date;
 }
 
+export type CommissionSourceType = "order" | "subscription";
+
 export interface ICommission extends Document {
   affiliate: Types.ObjectId;
   affiliateCode: string;
-  product: Types.ObjectId;
-  order: Types.ObjectId;
-  orderItem: Types.ObjectId;
-  teacher: Types.ObjectId;
+
+  // ⭐ Source — one of these is set (order-based OR subscription-based)
+  sourceType: CommissionSourceType;
+
+  // Order-based fields (optional now)
+  product?: Types.ObjectId;
+  order?: Types.ObjectId;
+  orderItem?: Types.ObjectId;
+
+  // Subscription-based fields (optional)
+  subscription?: Types.ObjectId;
+  subscriptionInvoice?: Types.ObjectId;
+  plan?: Types.ObjectId;
+
+  // ⭐ null for platform subscriptions (commission paid by the platform)
+  teacher?: Types.ObjectId;
+
   type: "one_time" | "recurring";
   valueType: "percent" | "flat";
   value: number;
   amount: number;
   currency: string;
-  holdUntil?: Date;              // ⭐ NEW — when it becomes approved
+  holdUntil?: Date;
   periodStart?: Date;
   periodEnd?: Date | null;
   occurrenceNumber?: number;
@@ -38,13 +53,10 @@ export interface ICommission extends Document {
 }
 
 export interface IPayoutMethodDetails {
-  // PayPal
   paypalEmail?: string;
   accountHolderName?: string;
-
-  // Bank
   bankName?: string;
-  accountNumber?: string;   // IBAN or account number
+  accountNumber?: string;
   country?: string;
   swiftCode?: string;
   additionalNote?: string;

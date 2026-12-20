@@ -1,3 +1,4 @@
+// src/modules/affiliate/dashboard.service.ts
 import { AffiliateProfileModel, CommissionModel } from "./affiliate.model";
 import OrderModel from "../order/order.model";
 import { AppError } from "../../utils/appError";
@@ -6,7 +7,6 @@ import { Types } from "mongoose";
 const HOLD_DAYS = parseInt(process.env.AFFILIATE_HOLD_DAYS || "7");
 const HOLD_MS = HOLD_DAYS * 86_400_000;
 
-// ⭐ Friendly 8-char code — no confusing chars
 function generateReferralCode(): string {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   let code = "";
@@ -39,7 +39,6 @@ async function ensureProfile(userId: string) {
   throw new AppError("Failed to create affiliate profile", 500);
 }
 
-// ⭐ Promote pending commissions past hold period to approved
 async function promoteExpiredCommissions(userId: string) {
   const now = new Date();
   const legacyCutoff = new Date(now.getTime() - HOLD_MS);
@@ -70,7 +69,6 @@ async function promoteExpiredCommissions(userId: string) {
   return total;
 }
 
-// ⭐ Recompute all balances fresh from commissions collection
 async function computeBalances(userId: string) {
   const uId = new Types.ObjectId(userId);
   const [facetResult] = await CommissionModel.aggregate([
@@ -110,11 +108,9 @@ export const affiliateDashboardService = {
   async overview(userId: string) {
     const profile = await ensureProfile(userId);
 
-    // ⭐ Promote first, then compute
     await promoteExpiredCommissions(userId);
     const balances = await computeBalances(userId);
 
-    // Sync profile counters (self-healing)
     await AffiliateProfileModel.updateOne(
       { user: userId },
       {
@@ -143,6 +139,8 @@ export const affiliateDashboardService = {
         },
         { $sort: { _id: 1 } },
       ]),
+      // ⭐ Subscription commissions are grouped under "platform_subscription"
+      //    (they have no `product` ref). Order commissions keep using prod.type.
       CommissionModel.aggregate([
         { $match: { affiliate: uId, status: { $ne: "reversed" } } },
         {
@@ -155,8 +153,19 @@ export const affiliateDashboardService = {
         },
         { $unwind: { path: "$prod", preserveNullAndEmptyArrays: true } },
         {
+          $addFields: {
+            programType: {
+              $cond: [
+                { $eq: ["$sourceType", "subscription"] },
+                "platform_subscription",
+                { $ifNull: ["$prod.type", "unknown"] },
+              ],
+            },
+          },
+        },
+        {
           $group: {
-            _id: "$prod.type",
+            _id: "$programType",
             totalEarned: { $sum: "$amount" },
             count: { $sum: 1 },
           },
@@ -164,7 +173,13 @@ export const affiliateDashboardService = {
       ]),
     ]);
 
-    const programOrder = ["platform_subscription", "course", "digital_file", "coaching", "addon"];
+    const programOrder = [
+      "platform_subscription",
+      "course",
+      "digital_file",
+      "coaching",
+      "addon",
+    ];
     const byProgramMap: Record<string, any> = {};
     for (const p of programOrder) byProgramMap[p] = { totalEarned: 0, count: 0 };
     byProgram.forEach((p: any) => {
@@ -211,6 +226,8 @@ export const affiliateDashboardService = {
           populate: { path: "user", select: "name email profileImageUrl" },
         })
         .populate("product", "title type")
+        .populate("plan", "name slug price")
+        .populate("subscription", "status billingCycle")
         .sort({ createdAt: -1 })
         .skip((page - 1) * limit)
         .limit(limit)
@@ -252,8 +269,6 @@ export const affiliateDashboardService = {
     }
   ) {
     await ensureProfile(userId);
-
-    // ⭐ Promote first, then check available balance
     await promoteExpiredCommissions(userId);
     const balances = await computeBalances(userId);
 
@@ -275,37 +290,22 @@ export const affiliateDashboardService = {
       );
     }
 
-    // ⭐ Validate method details
     const details = params.methodDetails || {};
     if (params.method === "paypal") {
-      if (!details.paypalEmail) {
-        throw new AppError("PayPal email is required", 400);
-      }
+      if (!details.paypalEmail) throw new AppError("PayPal email is required", 400);
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(details.paypalEmail)) {
         throw new AppError("Invalid PayPal email format", 400);
       }
-      if (!details.accountHolderName) {
-        throw new AppError("Account holder name is required", 400);
-      }
+      if (!details.accountHolderName) throw new AppError("Account holder name is required", 400);
     } else if (params.method === "manual") {
-      // Bank transfer
-      if (!details.accountHolderName) {
-        throw new AppError("Account holder name is required", 400);
-      }
-      if (!details.bankName) {
-        throw new AppError("Bank name is required", 400);
-      }
-      if (!details.accountNumber) {
-        throw new AppError("IBAN or account number is required", 400);
-      }
-      if (!details.country) {
-        throw new AppError("Country is required", 400);
-      }
+      if (!details.accountHolderName) throw new AppError("Account holder name is required", 400);
+      if (!details.bankName) throw new AppError("Bank name is required", 400);
+      if (!details.accountNumber) throw new AppError("IBAN or account number is required", 400);
+      if (!details.country) throw new AppError("Country is required", 400);
     }
 
     const { PayoutModel } = await import("./payout.model");
 
-    // Prevent duplicate pending requests
     const existingPending = await PayoutModel.findOne({
       affiliate: userId,
       status: "requested",
@@ -332,8 +332,7 @@ export const affiliateDashboardService = {
     const { PayoutModel } = await import("./payout.model");
     const payout = await PayoutModel.findById(payoutId);
     if (!payout) throw new AppError("Payout not found", 404);
-    if (payout.status !== "requested")
-      throw new AppError("Payout already processed", 400);
+    if (payout.status !== "requested") throw new AppError("Payout already processed", 400);
 
     if (!approved) {
       payout.status = "rejected";
@@ -342,7 +341,6 @@ export const affiliateDashboardService = {
       return payout;
     }
 
-    // ⭐ Only mark APPROVED commissions as paid (not pending — those are in escrow)
     const commissions = await CommissionModel.find({
       affiliate: payout.affiliate,
       status: "approved",
@@ -368,7 +366,6 @@ export const affiliateDashboardService = {
     return payout;
   },
 
-  // ⭐ Global promotion for cron
   async promoteAllExpired() {
     const now = new Date();
     const legacyCutoff = new Date(now.getTime() - HOLD_MS);

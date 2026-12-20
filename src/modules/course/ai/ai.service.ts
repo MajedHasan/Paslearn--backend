@@ -1,3 +1,4 @@
+// src/modules/course/ai/ai.service.ts
 import AiJobModel from "./ai.model";
 import CourseModel from "../course.model";
 import MediaModel from "../../media/media.model";
@@ -5,7 +6,10 @@ import { getStorageDriver } from "../../../storage/storage.factory";
 import { getAiProvider } from "./ai.provider";
 import { AiJobType, IAiJob } from "./ai.interface";
 import { AppError } from "../../../utils/appError";
-import { Types } from "mongoose";
+import { consume, refund } from "../../usage/usageMeter.service";
+
+// ⭐ Cost per AI job — flat 1 credit. Change to token-based in future.
+const AI_CREDITS_PER_JOB = 1;
 
 async function resolveLessonContext(lessonId: string) {
   const course = await CourseModel.findOne({ "sections.lessons.id": lessonId }).lean();
@@ -53,10 +57,23 @@ export const courseAiService = {
     if (job.status === "done" || job.status === "processing") return job;
     if (job.status === "cancelled") throw new AppError("Job cancelled", 400);
 
+    // ⭐ CONSUME AI CREDITS before calling provider
+    try {
+      await consume(String(job.requestedBy), "ai_credits", AI_CREDITS_PER_JOB);
+    } catch (err: any) {
+      job.status = "failed";
+      job.error = err?.message || "Insufficient AI credits";
+      job.completedAt = new Date();
+      await job.save();
+      throw err;
+    }
+
     job.status = "processing";
     job.startedAt = new Date();
     job.provider = getAiProvider().name;
     await job.save();
+
+    let providerSucceeded = false;
 
     try {
       const ai = getAiProvider();
@@ -65,9 +82,7 @@ export const courseAiService = {
 
       switch (job.type) {
         case "course.auto_quiz": {
-          const ctx = input.lessonId
-            ? await resolveLessonContext(input.lessonId)
-            : null;
+          const ctx = input.lessonId ? await resolveLessonContext(input.lessonId) : null;
           const title = ctx?.lesson?.title || input.title || "Lesson";
           const content = ctx?.lesson?.content?.textContent
             || input.content
@@ -76,13 +91,9 @@ export const courseAiService = {
           break;
         }
         case "course.summary": {
-          // ⭐ Only look up via courseId (or a real ObjectId refId) — never stringify a lesson ID
           let course: any = null;
-          if (job.courseId) {
-            course = await CourseModel.findById(job.courseId).lean();
-          } else if (job.refType === "course") {
-            course = await CourseModel.findById(job.refId).lean();
-          }
+          if (job.courseId) course = await CourseModel.findById(job.courseId).lean();
+          else if (job.refType === "course") course = await CourseModel.findById(job.refId).lean();
           if (!course) throw new AppError("Course not found for summary job", 404);
           output = await ai.summarize({
             title: course.title,
@@ -91,9 +102,8 @@ export const courseAiService = {
           break;
         }
         case "course.transcript": {
-          const mediaUrl =
-            input.mediaUrl ||
-            (input.lessonId ? await resolveLessonMediaUrl(input.lessonId) : null);
+          const mediaUrl = input.mediaUrl
+            || (input.lessonId ? await resolveLessonMediaUrl(input.lessonId) : null);
           if (!mediaUrl) throw new AppError("No video available for transcript", 400);
           output = await ai.transcribe({ mediaUrl });
           break;
@@ -113,7 +123,7 @@ export const courseAiService = {
           break;
         }
         case "course.personalized_path": {
-          if (!job.courseId) throw new AppError("courseId required for personalized path", 400);
+          if (!job.courseId) throw new AppError("courseId required", 400);
           output = await ai.personalizedPath({
             userId: input.userId,
             courseId: String(job.courseId),
@@ -151,10 +161,18 @@ export const courseAiService = {
       job.output = output;
       job.status = "done";
       job.completedAt = new Date();
+      providerSucceeded = true;
     } catch (err: any) {
       job.status = "failed";
       job.error = err?.message || "Unknown error";
       job.completedAt = new Date();
+    }
+
+    // ⭐ REFUND if provider failed — teacher shouldn't lose credits for our errors
+    if (!providerSucceeded) {
+      await refund(String(job.requestedBy), "ai_credits", AI_CREDITS_PER_JOB).catch((e) => {
+        console.error("[ai.process] refund failed:", e?.message);
+      });
     }
 
     await job.save();
@@ -200,11 +218,7 @@ export const courseAiService = {
     const page = Math.max(1, filters.page || 1);
     const limit = Math.min(50, filters.limit || 20);
     const [data, total] = await Promise.all([
-      AiJobModel.find(query)
-        .sort({ createdAt: -1 })
-        .skip((page - 1) * limit)
-        .limit(limit)
-        .lean(),
+      AiJobModel.find(query).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
       AiJobModel.countDocuments(query),
     ]);
     return { data, total, page, limit, totalPages: Math.ceil(total / limit) };
@@ -244,9 +258,7 @@ export const courseAiService = {
 
   async stats() {
     const [byStatus, byType, total] = await Promise.all([
-      AiJobModel.aggregate([
-        { $group: { _id: "$status", count: { $sum: 1 } } },
-      ]),
+      AiJobModel.aggregate([{ $group: { _id: "$status", count: { $sum: 1 } } }]),
       AiJobModel.aggregate([
         { $group: { _id: "$type", count: { $sum: 1 } } },
         { $sort: { count: -1 } },
